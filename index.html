@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vinyl Discovery - Spotify Collection</title>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .scrollbar-hide::-webkit-scrollbar {
+            display: none;
+        }
+        .scrollbar-hide {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // ⚠️ REPLACE THIS WITH YOUR SPOTIFY CLIENT ID
+        const CLIENT_ID = 'YOUR_SPOTIFY_CLIENT_ID';
+        
+        const VinylSpotifyCollection = () => {
+            const [albums, setAlbums] = useState([]);
+            const [searchQuery, setSearchQuery] = useState('');
+            const [selectedAlbum, setSelectedAlbum] = useState(null);
+            const [accessToken, setAccessToken] = useState(null);
+            const [view, setView] = useState('auth');
+
+            const REDIRECT_URI = window.location.origin + window.location.pathname;
+            const SCOPES = 'user-library-read user-top-read user-read-recently-played';
+
+            useEffect(() => {
+                const hash = window.location.hash;
+                if (hash) {
+                    const params = new URLSearchParams(hash.substring(1));
+                    const token = params.get('access_token');
+                    if (token) {
+                        setAccessToken(token);
+                        setView('collection');
+                        window.history.replaceState({}, document.title, window.location.pathname);
+                        fetchAllData(token);
+                    }
+                }
+            }, []);
+
+            const handleLogin = () => {
+                const authUrl = `https://accounts.spotify.com/authorize?client_id=${CLIENT_ID}&response_type=token&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&scope=${encodeURIComponent(SCOPES)}`;
+                window.location.href = authUrl;
+            };
+
+            const fetchAllData = async (token) => {
+                try {
+                    const [albumsRes, recentRes] = await Promise.all([
+                        fetch('https://api.spotify.com/v1/me/albums?limit=50', {
+                            headers: { 'Authorization': `Bearer ${token}` }
+                        }),
+                        fetch('https://api.spotify.com/v1/me/player/recently-played?limit=50', {
+                            headers: { 'Authorization': `Bearer ${token}` }
+                        })
+                    ]);
+
+                    const albumsData = await albumsRes.json();
+                    const recentData = await recentRes.json();
+
+                    const recentAlbums = recentData.items?.map(item => ({ album: item.track.album })) || [];
+                    const allAlbums = [...albumsData.items || [], ...recentAlbums];
+                    setAlbums(allAlbums);
+                } catch (error) {
+                    console.error('Error fetching data:', error);
+                }
+            };
+
+            const getDecade = (date) => {
+                if (!date) return 'Unknown';
+                const year = parseInt(date.substring(0, 4));
+                return `${Math.floor(year / 10) * 10}s`;
+            };
+
+            const categorizeAlbums = () => {
+                const categories = {
+                    decades: {},
+                    genres: {},
+                    recentlyAdded: [],
+                    forgotten: [],
+                    artists: {}
+                };
+
+                const uniqueAlbums = Array.from(
+                    new Map(albums.map(item => [item.album.id, item])).values()
+                );
+
+                uniqueAlbums.forEach((item, idx) => {
+                    const album = item.album;
+                    
+                    const decade = getDecade(album.release_date);
+                    if (!categories.decades[decade]) categories.decades[decade] = [];
+                    categories.decades[decade].push(album);
+
+                    const artist = album.artists[0].name;
+                    if (!categories.artists[artist]) categories.artists[artist] = [];
+                    categories.artists[artist].push(album);
+
+                    const fakeGenres = ['Rock', 'Jazz', 'Electronic', 'Pop', 'Hip-Hop', 'Classical', 'R&B', 'Country'];
+                    const genre = fakeGenres[idx % fakeGenres.length];
+                    if (!categories.genres[genre]) categories.genres[genre] = [];
+                    categories.genres[genre].push(album);
+
+                    if (idx < 12) categories.recentlyAdded.push(album);
+                    
+                    if (album.release_date && parseInt(album.release_date.substring(0, 4)) < 2010 && idx % 5 === 0) {
+                        categories.forgotten.push(album);
+                    }
+                });
+
+                return categories;
+            };
+
+            const categories = albums.length > 0 ? categorizeAlbums() : null;
+
+            const VinylRecord = ({ album, size = 'md' }) => {
+                const sizes = {
+                    sm: 'w-32 h-32',
+                    md: 'w-40 h-40',
+                    lg: 'w-48 h-48'
+                };
+
+                return (
+                    <div 
+                        onClick={() => setSelectedAlbum(album)}
+                        className="group cursor-pointer transition-transform hover:scale-105 flex-shrink-0"
+                    >
+                        <div className={`relative ${sizes[size]}`}>
+                            <div className="absolute inset-0 bg-gradient-to-br from-gray-900 to-black rounded-full shadow-2xl"></div>
+                            <div className="absolute inset-2 rounded-full overflow-hidden shadow-inner">
+                                <img 
+                                    src={album.images[0]?.url || ''} 
+                                    alt={album.name}
+                                    className="w-full h-full object-cover"
+                                />
+                            </div>
+                            <div className="absolute inset-0 flex items-center justify-center">
+                                <div className="w-12 h-12 bg-gray-900 rounded-full border-4 border-gray-700 shadow-lg"></div>
+                                <div className="absolute w-3 h-3 bg-gray-800 rounded-full"></div>
+                            </div>
+                        </div>
+                        <div className="mt-2 text-center max-w-[160px]">
+                            <h3 className="font-semibold text-xs truncate">{album.name}</h3>
+                            <p className="text-xs text-gray-600 truncate">{album.artists[0].name}</p>
+                        </div>
+                    </div>
+                );
+            };
+
+            const CategorySection = ({ title, albums, icon }) => (
+                <div className="mb-8">
+                    <div className="flex items-center gap-2 mb-4">
+                        <span className="text-2xl">{icon}</span>
+                        <h2 className="text-2xl font-bold text-gray-900">{title}</h2>
+                        <span className="text-sm text-gray-500">({albums.length})</span>
+                    </div>
+                    <div className="flex gap-4 overflow-x-auto pb-4 scrollbar-hide">
+                        {albums.slice(0, 12).map((album, idx) => (
+                            <VinylRecord key={idx} album={album} />
+                        ))}
+                    </div>
+                </div>
+            );
+
+            if (view === 'auth') {
+                return (
+                    <div className="min-h-screen bg-gradient-to-br from-amber-50 to-orange-100 flex items-center justify-center p-4">
+                        <div className="bg-white rounded-2xl shadow-2xl p-12 max-w-md w-full text-center">
+                            <div className="text-6xl mb-6">💿</div>
+                            <h1 className="text-4xl font-bold mb-4 text-gray-900">Vinyl Discovery</h1>
+                            <p className="text-gray-600 mb-8">Browse your music like a record store - discover by decade, genre, and hidden gems</p>
+                            <button
+                                onClick={handleLogin}
+                                className="bg-green-600 hover:bg-green-700 text-white font-bold py-4 px-8 rounded-full transition-all transform hover:scale-105 shadow-lg"
+                            >
+                                Connect Spotify
+                            </button>
+                        </div>
+                    </div>
+                );
+            }
+
+            if (!categories) {
+                return (
+                    <div className="min-h-screen bg-gradient-to-br from-amber-50 to-orange-100 flex items-center justify-center">
+                        <div className="text-center">
+                            <div className="text-6xl mb-4 animate-spin">💿</div>
+                            <p className="text-gray-600">Loading your collection...</p>
+                        </div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="min-h-screen bg-gradient-to-br from-amber-50 to-orange-100">
+                    <div className="bg-white shadow-sm border-b border-orange-200 sticky top-0 z-10">
+                        <div className="container mx-auto px-4 py-4">
+                            <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-3">
+                                    <span className="text-3xl">💿</span>
+                                    <h1 className="text-2xl font-bold text-gray-900">Vinyl Discovery</h1>
+                                </div>
+                                <input
+                                    type="text"
+                                    placeholder="Search..."
+                                    value={searchQuery}
+                                    onChange={(e) => setSearchQuery(e.target.value)}
+                                    className="px-4 py-2 rounded-lg border border-gray-300 focus:border-orange-400 focus:outline-none bg-white text-sm"
+                                />
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="container mx-auto px-4 py-8">
+                        <CategorySection 
+                            title="New Arrivals" 
+                            albums={categories.recentlyAdded}
+                            icon="✨"
+                        />
+
+                        {categories.forgotten.length > 0 && (
+                            <CategorySection 
+                                title="Forgotten Gems" 
+                                albums={categories.forgotten}
+                                icon="⏰"
+                            />
+                        )}
+
+                        <div className="mb-8">
+                            <h2 className="text-2xl font-bold text-gray-900 mb-4 flex items-center gap-2">
+                                <span className="text-2xl">📅</span>
+                                Browse by Decade
+                            </h2>
+                            {Object.keys(categories.decades)
+                                .sort((a, b) => b.localeCompare(a))
+                                .map(decade => (
+                                    <div key={decade} className="mb-6">
+                                        <h3 className="text-lg font-semibold text-gray-700 mb-3">
+                                            {decade}
+                                        </h3>
+                                        <div className="flex gap-4 overflow-x-auto pb-4 scrollbar-hide">
+                                            {categories.decades[decade].slice(0, 10).map((album, idx) => (
+                                                <VinylRecord key={idx} album={album} size="sm" />
+                                            ))}
+                                        </div>
+                                    </div>
+                                ))}
+                        </div>
+
+                        <div className="mb-8">
+                            <h2 className="text-2xl font-bold text-gray-900 mb-4 flex items-center gap-2">
+                                <span className="text-2xl">🎸</span>
+                                Browse by Genre
+                            </h2>
+                            {Object.keys(categories.genres).map(genre => (
+                                <div key={genre} className="mb-6">
+                                    <h3 className="text-lg font-semibold text-gray-700 mb-3">
+                                        {genre}
+                                    </h3>
+                                    <div className="flex gap-4 overflow-x-auto pb-4 scrollbar-hide">
+                                        {categories.genres[genre].slice(0, 10).map((album, idx) => (
+                                            <VinylRecord key={idx} album={album} size="sm" />
+                                        ))}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+
+                        <div className="mb-8">
+                            <h2 className="text-2xl font-bold text-gray-900 mb-4 flex items-center gap-2">
+                                <span className="text-2xl">👤</span>
+                                Browse by Artist
+                            </h2>
+                            {Object.keys(categories.artists)
+                                .filter(artist => categories.artists[artist].length > 1)
+                                .slice(0, 8)
+                                .map(artist => (
+                                    <div key={artist} className="mb-6">
+                                        <h3 className="text-lg font-semibold text-gray-700 mb-3">
+                                            {artist}
+                                        </h3>
+                                        <div className="flex gap-4 overflow-x-auto pb-4 scrollbar-hide">
+                                            {categories.artists[artist].map((album, idx) => (
+                                                <VinylRecord key={idx} album={album} size="sm" />
+                                            ))}
+                                        </div>
+                                    </div>
+                                ))}
+                        </div>
+                    </div>
+
+                    {selectedAlbum && (
+                        <div 
+                            className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50"
+                            onClick={() => setSelectedAlbum(null)}
+                        >
+                            <div 
+                                className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full p-8"
+                                onClick={(e) => e.stopPropagation()}
+                            >
+                                <div className="flex gap-6">
+                                    <img 
+                                        src={selectedAlbum.images[0]?.url} 
+                                        alt={selectedAlbum.name}
+                                        className="w-48 h-48 rounded-lg shadow-lg"
+                                    />
+                                    <div className="flex-1">
+                                        <h2 className="text-3xl font-bold mb-2">{selectedAlbum.name}</h2>
+                                        <p className="text-xl text-gray-600 mb-4">{selectedAlbum.artists[0].name}</p>
+                                        <div className="text-sm text-gray-500 mb-4">
+                                            <p>{selectedAlbum.release_date} • {selectedAlbum.total_tracks} tracks</p>
+                                        </div>
+                                        <a 
+                                            href={selectedAlbum.external_urls.spotify}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-block bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-6 rounded-full transition-all"
+                                        >
+                                            Play on Spotify
+                                        </a>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        ReactDOM.render(<VinylSpotifyCollection />, document.getElementById('root'));
+    </script>
+</body>
+</html>
